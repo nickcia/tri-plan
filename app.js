@@ -21,6 +21,7 @@ const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "O
 const short = (s) => { const d = toDate(s); return `${d.getUTCDate()} ${MONTH[d.getUTCMonth()]}`; };
 const long = (s) => `${DAY_FULL[weekday(s)]} ${short(s)}`;
 const hm = (min) => { const h = Math.floor(min / 60), m = Math.round(min % 60); return h ? `${h} h${m ? ` ${m} min` : ""}` : `${m} min`; };
+const hs = (min) => { const h = Math.floor(min / 60), m = Math.round(min % 60); return h ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`; };
 const ICON = {
   swim: '<path d="M2 16c2 0 2-1.5 4-1.5s2 1.5 4 1.5 2-1.5 4-1.5 2 1.5 4 1.5 2-1.5 4-1.5M2 20c2 0 2-1.5 4-1.5s2 1.5 4 1.5 2-1.5 4-1.5 2 1.5 4 1.5 2-1.5 4-1.5"/><circle cx="16" cy="6" r="2"/><path d="m5 12 5-4 3 3 3-1"/>',
   bike: '<circle cx="6" cy="16" r="4"/><circle cx="18" cy="16" r="4"/><path d="M6 16l4-8h5l3 8M10 8 8 5H6M12 16l3-8"/>',
@@ -133,9 +134,9 @@ function weekView() {
       <div style="text-align:center"><div style="font-weight:700">${short(w.monday)} – ${short(addDays(w.monday, 6))}</div><div class="muted" style="font-size:13px">${phaseLine(w)}</div></div>
       <button data-wk="1" ${weekIndex === plan.weeks.length - 1 ? "disabled" : ""}>›</button></div>
     <div class="hero">
-      <div class="eyebrow"><span>Planned</span><span class="num">${hm(doneMin)} of ${hm(planned)} done</span></div>
+      <div class="eyebrow"><span>Planned</span><span class="num">${hs(doneMin)} of ${hs(planned)} done</span></div>
       <div class="big num">${hm(planned)}</div>
-      <div class="sports"><div>Swim<b class="num">${hm(t.swim)}</b></div><div>Bike<b class="num">${hm(t.bike)}</b></div><div>Run<b class="num">${hm(t.run)}</b></div></div>
+      <div class="sports"><div>Swim<b class="num">${hs(t.swim)}</b></div><div>Bike<b class="num">${hs(t.bike)}</b></div><div>Run<b class="num">${hs(t.run)}</b></div></div>
       ${bar(t)}
     </div>
     ${days.map((d) => {
@@ -162,7 +163,7 @@ function planView() {
     html += `<button class="wk ${now ? "now" : ""}" data-goweek="${w.index}">
       <span class="num" style="width:58px">${short(w.monday)}</span>
       <span class="mini" style="max-width:${(sum / max) * 140}px">${["swim", "bike", "run", "strength"].map((k) => `<i style="flex:${t[k]};background:var(--${k})"></i>`).join("")}</span>
-      <span class="grow"></span><span class="num muted">${w.phase === "race" ? "Race" : hm(sum)}</span>${w.light ? '<span class="phase-tag">light</span>' : ""}</button>`;
+      <span class="grow"></span><span class="num muted">${w.phase === "race" ? "Race" : hs(sum)}</span>${w.light ? '<span class="phase-tag">light</span>' : ""}</button>`;
   }
   html += `</div><p class="foot">Running is Trackstar's plan engine planning a half marathon on Wed, Thu and Sun, trimmed to 70.3 volume (long runs up to 18 km). Swim, bike, bricks and strength are planned around it. Every 4th week of base and build is lighter.</p>`;
   return html;
