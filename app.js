@@ -1,10 +1,14 @@
-import { buildTriPlan, DEFAULTS, PHASE_NAMES, addDays, daysBetween, mondayOf, todayISO, weekday, toDate } from "./plan.js";
+import { buildTriPlan, DEFAULTS, PHASE_NAMES, addDays, daysBetween, mondayOf, todayISO, weekday, toDate, pace } from "./plan.js";
+import { importNumbers, syncWorkouts, eventFor } from "./icu.js";
 
 // ---------- storage (this phone only) ----------
 const load = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
 const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 let settings = { ...DEFAULTS, ...load("tri.settings", {}) };
 if (!settings.startDate) { settings.startDate = mondayOf(todayISO()); save("tri.settings", settings); }
+// The first version guessed Muskoka; the race is Musselman (Geneva, NY)
+if (settings.raceName === "IRONMAN 70.3 Muskoka" && settings.raceDate === "2027-07-18") { settings.raceName = DEFAULTS.raceName; settings.raceDate = DEFAULTS.raceDate; save("tri.settings", settings); }
+let icu = load("tri.icu", { key: "", push: true, sent: {} }); // intervals.icu link, this phone only
 let log = load("tri.log", {}); // id → { status: done|partial|skipped, note, date (moved to) }
 navigator.storage?.persist?.();
 
@@ -21,6 +25,8 @@ const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "O
 const short = (s) => { const d = toDate(s); return `${d.getUTCDate()} ${MONTH[d.getUTCMonth()]}`; };
 const long = (s) => `${DAY_FULL[weekday(s)]} ${short(s)}`;
 const hm = (min) => { const h = Math.floor(min / 60), m = Math.round(min % 60); return h ? `${h} h${m ? ` ${m} min` : ""}` : `${m} min`; };
+const clock = (sec) => `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, "0")}:${String(Math.round(sec % 60) % 60).padStart(2, "0")}`;
+const parseClock = (t) => { const p = String(t).trim().split(":").map(Number); if (p.some((n) => !(n >= 0))) return 0; return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p.length === 2 ? p[0] * 3600 + p[1] * 60 : 0; };
 const hs = (min) => { const h = Math.floor(min / 60), m = Math.round(min % 60); return h ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`; };
 const ICON = {
   swim: '<path d="M2 16c2 0 2-1.5 4-1.5s2 1.5 4 1.5 2-1.5 4-1.5 2 1.5 4 1.5 2-1.5 4-1.5M2 20c2 0 2-1.5 4-1.5s2 1.5 4 1.5 2-1.5 4-1.5 2 1.5 4 1.5 2-1.5 4-1.5"/><circle cx="16" cy="6" r="2"/><path d="m5 12 5-4 3 3 3-1"/>',
@@ -47,6 +53,31 @@ const weekAt = (date) => plan.weeks[Math.floor(daysBetween(plan.weeks[0].monday,
 
 async function rebuild() {
   plan = await buildTriPlan(settings);
+  queueSync();
+}
+
+// ---------- intervals.icu ----------
+let icuStatus = "", syncStatus = "", syncTimer;
+const saveIcu = () => save("tri.icu", icu);
+function queueSync(delay = 1500) { clearTimeout(syncTimer); if (icu.key && icu.push) syncTimer = setTimeout(runSync, delay); }
+// The next 14 days as they stand (moves applied, skipped sessions left out)
+function upcomingEvents() {
+  const today = todayISO(), out = [];
+  for (let i = 0; i < 14; i++) {
+    const d = addDays(today, i);
+    if (d > settings.raceDate) break;
+    for (const x of sessionsOn(d)) if (log[x.id]?.status !== "skipped") out.push(eventFor(x, d));
+  }
+  return out;
+}
+async function runSync() {
+  if (!icu.key || !icu.push || !plan || !navigator.onLine) return;
+  try {
+    const r = await syncWorkouts(icu.key, upcomingEvents(), icu);
+    icu = { ...r.state, lastSync: new Date().toISOString() }; saveIcu();
+    if (r.created || r.removed) syncStatus = `Sent ${r.created} workout${r.created === 1 ? "" : "s"}${r.removed ? `, removed ${r.removed}` : ""}.${r.flat ? ` ${r.flat} arrived without steps; they show as notes.` : ""}`;
+  } catch (err) { syncStatus = err.message; }
+  if (tab === "settings") render();
 }
 
 // ---------- session card ----------
@@ -80,6 +111,7 @@ function setLog(id, patch) {
   for (const k of Object.keys(cur)) if (cur[k] === undefined || cur[k] === "") delete cur[k];
   if (Object.keys(cur).length) log[id] = cur; else delete log[id];
   save("tri.log", log);
+  if ("date" in patch || "status" in patch) queueSync(3000);
 }
 
 // ---------- views ----------
@@ -152,7 +184,8 @@ function planView() {
   let html = `<h1>${esc(settings.raceName)}</h1>
     <div class="hero"><div class="eyebrow"><span>${long(settings.raceDate)}</span><span>${Math.max(0, daysBetween(today, settings.raceDate))} days</span></div>
     <div class="big">${plan.totalWeeks} weeks · <span class="sheen">base, build, peak, taper</span></div>
-    <div class="meta"><span>Swim <b class="num">1.9 km</b></span><span>Bike <b class="num">90 km</b></span><span>Run <b class="num">21.1 km</b></span></div></div>`;
+    <div class="meta"><span>Swim <b class="num">1.9 km</b></span><span>Bike <b class="num">90 km</b></span><span>Run <b class="num">21.1 km</b></span></div></div>
+    ${raceCard()}`;
   let phase = null;
   const max = Math.max(...plan.weeks.map((w) => w.sessions.filter((x) => !x.optional && x.sport !== "race").reduce((a, x) => a + x.minutes, 0)));
   for (const w of plan.weeks) {
@@ -169,16 +202,45 @@ function planView() {
   return html;
 }
 
+// Today's predicted finish, and what the goal asks of each sport
+function raceCard() {
+  const { now, goal } = plan.race;
+  const swim = (sec) => `${pace(sec)}/100 m`;
+  const row = (sport, name, t, detail) => `<div class="split"><span class="dot ${sport}"><svg viewBox="0 0 24 24">${ICON[sport]}</svg></span><span class="grow">${name}<small>${detail}</small></span><b class="num">${clock(t)}</b></div>`;
+  const m = goal ?? now;
+  let head = `<div class="split-head"><span>${goal ? "Goal splits" : "Predicted today"}</span><b class="num">${clock(m.total)}</b></div>`;
+  if (goal) {
+    const gap = now.total - goal.total, pct = Math.round((goal.f - 1) * 100);
+    head += `<p class="split-note">Today's numbers predict <b class="num">${clock(now.total)}</b>. ${gap <= 0 ? "You're on track for your goal already." : `The goal is <b class="num">${hm(gap / 60)}</b> faster: about ${pct}% more fitness in each sport, so FTP <b class="num">${Math.round(goal.needs.ftp)} W</b>, CSS <b class="num">${pace(goal.needs.css)}</b> and an open half in <b class="num">${clock(goal.needs.half)}</b>.`}${pct > 5 ? " Race-pace sessions train 5% beyond today, and move up as your numbers do." : ""}</p>`;
+  }
+  return `<div class="card race">${head}
+    ${row("swim", "Swim 1.9 km", m.swim, swim(m.swimPace))}
+    ${row("bike", "Bike 90 km", m.bike, `${Math.round(m.bikeW)} W avg · ${m.bikeKph.toFixed(1)} km/h`)}
+    ${row("run", "Run 21.1 km", m.run, `${pace(m.runPace)}/km`)}
+    <div class="split muted"><span class="grow">Transitions</span><b class="num">${clock(m.t1 + m.t2)}</b></div>
+  </div><p class="foot">Bike speed assumes aero bars, ${settings.weightKg} kg and a rolling course. Run is your half-marathon pace plus 7% for running off the bike.</p>`;
+}
+
 function settingsView() {
   const s = settings;
   const theme = load("tri.theme", "system");
   const rr = s.recentRace;
   const tm = (sec) => sec ? `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, "0")}:${String(Math.round(sec % 60)).padStart(2, "0")}` : "";
   const field = (key, label, hint, type = "number", extra = "") => `<div class="field"><label for="f-${key}">${label}${hint ? `<small>${hint}</small>` : ""}</label><input id="f-${key}" data-key="${key}" type="${type}" value="${esc(s[key] ?? "")}" ${extra}/></div>`;
+  const last = icu.lastImport ? `Numbers imported ${short(icu.lastImport.slice(0, 10))}.` : "";
+  const garmin = icu.garmin === false ? " Garmin upload is off in intervals.icu (Settings → Garmin → Upload planned workouts)." : icu.garmin ? " intervals.icu sends them on to your Garmin." : "";
   return `<h1>Settings</h1>
+    <h2>intervals.icu</h2><div class="card">
+      <div class="field"><label for="f-icukey">API key<small>intervals.icu → Settings → Developer Settings. Stays on this phone.</small></label><input id="f-icukey" data-icu="key" type="password" autocomplete="off" value="${esc(icu.key)}" placeholder="Paste key"/></div>
+      <div class="field"><label>Your numbers<small>FTP, threshold heart rates, CSS, weight, recent running and your best recent run</small></label><button class="btn primary" data-icu-import ${icu.key ? "" : "disabled"}>Import</button></div>
+      <div class="field"><label for="f-icupush">Send workouts<small>The next 2 weeks go to your intervals.icu calendar and update when you move or skip one.${garmin}</small></label><input id="f-icupush" data-icu="push" type="checkbox" class="switch" ${icu.push ? "checked" : ""}/></div>
+      ${[icuStatus || last, syncStatus].filter(Boolean).map((t) => `<p class="foot" style="padding:0 14px 12px">${esc(t)}</p>`).join("")}
+    </div>
     <h2>Race</h2><div class="card">
       ${field("raceName", "Race", "", "text")}
       ${field("raceDate", "Race day", "", "date")}
+      <div class="field"><label for="f-goal">Goal time<small>h:mm:ss. Race-pace sessions train toward it.</small></label><input id="f-goal" data-key="goalText" type="text" inputmode="numeric" placeholder="5:30:00" value="${s.goalSeconds ? clock(s.goalSeconds) : ""}"/></div>
+      ${field("weightKg", "Weight", "kg, for the bike-speed estimate", "number", 'inputmode="decimal"')}
     </div>
     <h2>Bike</h2><div class="card">
       ${field("ftp", "FTP", "Watts, from your indoor power meter", "number", 'inputmode="numeric"')}
@@ -268,6 +330,20 @@ document.addEventListener("click", (e) => {
   if (go) { tab = "week"; weekIndex = Number(go.dataset.goweek); render(); scrollTo(0, 0); return; }
   const th = t.closest("[data-theme]");
   if (th && tab === "settings") { save("tri.theme", th.dataset.theme); applyTheme(); render(); return; }
+  const imp = t.closest("[data-icu-import]");
+  if (imp) {
+    imp.disabled = true; imp.textContent = "Importing…";
+    importNumbers(icu.key).then(async ({ patch, from, garmin }) => {
+      const label = { ftp: ["FTP", (v) => `${v} W`], bikeLthr: ["Bike threshold HR", String], runLthr: ["Run threshold HR", String], css: ["CSS", (v) => `${pace(v)}/100 m`], weightKg: ["Weight", (v) => `${v} kg`], weeklyRunKm: ["Weekly running", (v) => `${v} km`], longestRunKm: ["Longest run", (v) => `${v} km`] };
+      const changed = Object.entries(patch).filter(([k, v]) => label[k] && settings[k] !== v).map(([k, v]) => `${label[k][0]} ${label[k][1](v)}`);
+      if (patch.recentRace) { const r = patch.recentRace; changed.push(`Run fitness from your ${from.recentRace}: ${({ 5000: "5K", 10000: "10K" })[r.distanceMeters] ?? "half"} in ${clock(r.timeSeconds)}`); }
+      settings = { ...settings, ...patch }; save("tri.settings", settings);
+      icu.garmin = garmin; icu.lastImport = todayISO(); saveIcu();
+      icuStatus = changed.length ? `Updated: ${changed.join(" · ")}.` : "Already up to date.";
+      await rebuild(); render();
+    }).catch((err) => { icuStatus = err.message; render(); });
+    return;
+  }
   if (t.closest("[data-export]")) {
     const blob = new Blob([JSON.stringify({ app: "tri", version: 1, exported: new Date().toISOString(), settings, log }, null, 2)], { type: "application/json" });
     const file = new File([blob], `tri-backup-${todayISO()}.json`, { type: "application/json" });
@@ -300,7 +376,17 @@ let rebuildTimer;
 document.addEventListener("change", async (e) => {
   const t = e.target;
   if (!t.closest("main") || tab !== "settings") return;
-  if (t.dataset.key === "cssText") {
+  if (t.dataset.icu) {
+    if (t.dataset.icu === "key") { const k = t.value.trim(); if (k !== icu.key) { icu.key = k; icu.sent = {}; icuStatus = syncStatus = ""; } }
+    else icu.push = t.checked;
+    saveIcu(); render(); queueSync(300);
+    return;
+  }
+  if (t.dataset.key === "goalText") {
+    const sec = parseClock(t.value);
+    if (t.value.trim() && !(sec > 3 * 3600 && sec < 9 * 3600)) { alert("Goal time as h:mm:ss, e.g. 5:30:00"); return; }
+    settings.goalSeconds = sec || null;
+  } else if (t.dataset.key === "cssText") {
     const m = t.value.match(/^(\d+):(\d{1,2})$/); if (!m) return;
     settings.css = Number(m[1]) * 60 + Number(m[2]);
   } else if (t.dataset.key) {
@@ -320,7 +406,7 @@ document.addEventListener("change", async (e) => {
   save("tri.settings", settings);
   clearTimeout(rebuildTimer);
   rebuildTimer = setTimeout(async () => {
-    try { await rebuild(); } catch (err) { alert(`Couldn't build the plan: ${err.message}`); }
+    try { await rebuild(); render(); } catch (err) { alert(`Couldn't build the plan: ${err.message}`); }
   }, 200);
 });
 
@@ -330,7 +416,7 @@ document.addEventListener("change", async (e) => {
   catch (err) { $("#view").innerHTML = `<div class="loading">Couldn't build the plan (${esc(err.message)}).</div>`; }
   // Midnight rollover while the app stays open
   let day = todayISO();
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && todayISO() !== day) { day = todayISO(); weekIndex = null; render(); } });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && todayISO() !== day) { day = todayISO(); weekIndex = null; render(); queueSync(); } });
 })();
 
 if ("serviceWorker" in navigator) {

@@ -124,3 +124,22 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: 
 .sheet .opts button small { display: block; font-weight: 500; color: var(--muted); font-size: 12px; }
 .sheet .opts button.cur { outline: 2px solid var(--ink); }
 .sheet .opts button:disabled { opacity: .35; }
+
+/* race prediction */
+.card.race { padding: 4px 0; }
+.split-head { display: flex; justify-content: space-between; align-items: baseline; padding: 12px 14px 4px; font-weight: 600; }
+.split-head b { font-size: 22px; letter-spacing: -0.01em; }
+.split-note { margin: 0; padding: 2px 14px 10px; font-size: 14px; color: var(--muted); }
+.split-note b { color: var(--ink); font-weight: 600; }
+.split { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--line); }
+.split .dot { width: 28px; height: 28px; border-radius: 9px; }
+.split .dot svg { width: 16px; height: 16px; }
+.split small { display: block; font-size: 13px; color: var(--muted); }
+.split b { font-weight: 600; }
+
+/* on/off switch */
+.switch { appearance: none; -webkit-appearance: none; width: 51px !important; height: 31px; padding: 0 !important; border-radius: 999px; background: var(--chip) !important; position: relative; flex: none; transition: background .2s; }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .2s; }
+.switch:checked { background: var(--run) !important; }
+.switch:checked::after { transform: translateX(20px); }
+.btn:disabled { opacity: .4; }

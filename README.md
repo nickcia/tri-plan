@@ -8,3 +8,9 @@ A personal 70.3 training planner. A static web app installed to the iPhone home 
 
 Run locally: `python3 -m http.server 8790 --directory .` then http://localhost:8790.
 Hosted on GitHub Pages from `main`.
+
+## intervals.icu
+Settings → intervals.icu takes your API key (kept on the phone). **Import** reads FTP, threshold heart rates,
+CSS, weight, recent running and your best recent run effort. **Send workouts** keeps the next 14 days on your
+intervals.icu calendar as structured workouts; turn on Upload planned workouts in intervals.icu's Garmin
+settings and they reach the watch.
