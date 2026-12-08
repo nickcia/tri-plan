@@ -333,4 +333,9 @@ document.addEventListener("change", async (e) => {
   document.addEventListener("visibilitychange", () => { if (!document.hidden && todayISO() !== day) { day = todayISO(); weekIndex = null; render(); } });
 })();
 
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+if ("serviceWorker" in navigator) {
+  // A new version takes over in the background; reload once so it shows on this launch, not the next.
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadController) location.reload(); });
+  navigator.serviceWorker.register("sw.js");
+}
