@@ -143,3 +143,12 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: 
 .switch:checked { background: var(--run) !important; }
 .switch:checked::after { transform: translateX(20px); }
 .btn:disabled { opacity: .4; }
+
+/* Face ID lock */
+.lock { position: fixed; inset: 0; z-index: 50; background: #000; color: #f4f5f7; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: env(safe-area-inset-top) 24px env(safe-area-inset-bottom); }
+.lock img { border-radius: 20px; }
+.lock-title { font-size: 20px; font-weight: 700; margin-bottom: 8px; }
+.lock .btn.primary { background: #f4f5f7; color: #000; padding: 13px 22px; font-size: 16px; }
+.lock-reset { color: #8d939b; font-size: 14px; margin-top: 18px; }
+html.locked body { overflow: hidden; }
+html.locked .tabs { visibility: hidden; }

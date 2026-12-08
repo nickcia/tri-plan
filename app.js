@@ -1,5 +1,9 @@
 import { buildTriPlan, DEFAULTS, PHASE_NAMES, addDays, daysBetween, mondayOf, todayISO, weekday, toDate, pace } from "./plan.js";
 import { importNumbers, syncWorkouts, eventFor } from "./icu.js";
+import { guard, lockOn, lockAvailable, enableLock, disableLock } from "./lock.js";
+guard(); // Face ID lock, before anything is drawn
+let canLock = null;
+lockAvailable().then((v) => { canLock = v; if (tab === "settings") render(); });
 
 // ---------- storage (this phone only) ----------
 const load = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -259,6 +263,7 @@ function settingsView() {
     <h2>Swim</h2><div class="card">
       <div class="field"><label for="f-css">CSS pace<small>Threshold pace per 100 m (m:ss)</small></label><input id="f-css" data-key="cssText" type="text" inputmode="numeric" value="${Math.floor(s.css / 60)}:${String(s.css % 60).padStart(2, "0")}"/></div>
     </div>
+    ${canLock || lockOn() ? `<h2>Privacy</h2><div class="card"><div class="field"><label for="f-lock">Face ID lock<small>Ask for Face ID when Tri opens, and after 2 minutes away.</small></label><input id="f-lock" data-lock type="checkbox" class="switch" ${lockOn() ? "checked" : ""}/></div></div>` : ""}
     <h2>Appearance</h2><div class="card"><div class="field"><div class="seg" style="width:100%">${["system", "light", "dark"].map((t) => `<button data-theme="${t}" class="${theme === t ? "on" : ""}">${t[0].toUpperCase() + t.slice(1)}</button>`).join("")}</div></div></div>
     <h2>Your data</h2><div class="card">
       <div class="field"><label>Backup<small>Everything stays on this phone. Save a backup now and then.</small></label><button class="btn" data-export>Export</button></div>
@@ -376,6 +381,12 @@ let rebuildTimer;
 document.addEventListener("change", async (e) => {
   const t = e.target;
   if (!t.closest("main") || tab !== "settings") return;
+  if (t.matches("[data-lock]")) {
+    try { if (t.checked) await enableLock(); else if (!(await disableLock())) alert("Face ID didn't pass, so the lock stays on."); }
+    catch (err) { if (err.name !== "NotAllowedError") alert(`Couldn't set up Face ID: ${err.message}`); }
+    render();
+    return;
+  }
   if (t.dataset.icu) {
     if (t.dataset.icu === "key") { const k = t.value.trim(); if (k !== icu.key) { icu.key = k; icu.sent = {}; icuStatus = syncStatus = ""; } }
     else icu.push = t.checked;
