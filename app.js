@@ -1,5 +1,5 @@
 import { buildTriPlan, DEFAULTS, PHASE_NAMES, addDays, daysBetween, mondayOf, todayISO, weekday, toDate, pace } from "./plan.js";
-import { importNumbers, syncWorkouts, eventFor } from "./icu.js";
+import { importNumbers, syncWorkouts, eventFor, recentActivities } from "./icu.js";
 import { guard, lockOn, lockAvailable, enableLock, disableLock } from "./lock.js";
 guard(); // Face ID lock, before anything is drawn
 let canLock = null;
@@ -82,6 +82,44 @@ async function runSync() {
     if (r.created || r.removed) syncStatus = `Sent ${r.created} workout${r.created === 1 ? "" : "s"}${r.removed ? `, removed ${r.removed}` : ""}.${r.flat ? ` ${r.flat} arrived without steps; they show as notes.` : ""}`;
   } catch (err) { syncStatus = err.message; }
   if (tab === "settings") render();
+}
+
+// ---------- ticking off what you did ----------
+// Workouts recorded on the watch reach intervals.icu; each one marks the planned session of the same sport
+// that day: Done if it lasted at least 80% of the plan, Partly if shorter. Anything you set yourself stays,
+// and an activity is only used once, so undoing a tick sticks.
+let lastPickup = 0;
+async function pickUp(force) {
+  if (!icu.key || !plan || !navigator.onLine) return;
+  if (!force && Date.now() - lastPickup < 5 * 60e3) return; // spaced out, never on every open
+  lastPickup = Date.now();
+  let acts;
+  try { acts = await recentActivities(icu.key, 7); } catch { return; }
+  const used = new Set(icu.used ?? []);
+  const fresh = acts.filter((a) => !used.has(a.id));
+  if (!fresh.length) return;
+  let changed = 0;
+  const byDay = {};
+  for (const a of fresh) (byDay[a.date] ??= []).push(a);
+  for (const [date, list] of Object.entries(byDay)) {
+    const open = main(sessionsOn(date)).filter((x) => x.sport !== "race" && !log[x.id]?.status);
+    for (const x of open) {
+      // A brick needs the ride and the run
+      const parts = x.sport === "brick" ? ["bike", "run"] : [x.sport];
+      const mine = list.filter((a) => parts.includes(a.sport) && !used.has(a.id));
+      if (!mine.length) continue;
+      const sec = mine.reduce((s, a) => s + a.sec, 0);
+      const whole = parts.every((p) => mine.some((a) => a.sport === p)) && sec >= x.minutes * 60 * 0.8;
+      const km = mine.reduce((s, a) => s + a.km, 0);
+      log[x.id] = { ...(log[x.id] ?? {}), status: whole ? "done" : "partial", got: { sec, km: Math.round(km * 10) / 10 } };
+      for (const a of mine) used.add(a.id);
+      changed++;
+    }
+  }
+  // Remember every activity seen (also ones that matched nothing), keeping the list short
+  for (const a of fresh) used.add(a.id);
+  icu.used = [...used].slice(-60); saveIcu();
+  if (changed) { save("tri.log", log); render(); queueSync(3000); }
 }
 
 // ---------- the log ----------
@@ -201,7 +239,8 @@ function dayHero(x, date, today) {
   const moved = dateOf(x) !== x.date ? ` · moved from ${shortDay(x.date)}` : "";
   return `<div class="hero" data-id="${x.id}">
     <div class="hero-top"><div class="grow"><div class="eyebrow">${eyebrow}${moved}</div><div class="big ${x.sport === "race" ? "sheen" : ""}">${esc(x.title)}</div>
-      <div class="hero-sub num">${esc(x.summary)}${x.optional ? " · optional" : ""}${st ? ` · <span class="st ${st}">${STATUS[st]}</span>` : ""}</div></div>${tile(x.sport, true)}</div>
+      <div class="hero-sub num">${esc(x.summary)}${x.optional ? " · optional" : ""}${st ? ` · <span class="st ${st}">${STATUS[st]}</span>` : ""}</div>
+      ${log[x.id]?.got ? `<div class="hero-sub num">From your watch: ${hs(log[x.id].got.sec / 60)}${log[x.id].got.km >= 0.1 && x.sport !== "strength" ? ` · ${log[x.id].got.km} km` : ""}</div>` : ""}</div>${tile(x.sport, true)}</div>
     ${chart(steps)}
     ${stats(x, steps)}
     <div class="acts">
@@ -312,7 +351,7 @@ function settingsView() {
   const garmin = icu.garmin === false ? " Garmin upload is off in intervals.icu (Settings → Garmin → Upload planned workouts)." : icu.garmin ? " intervals.icu sends them on to your Garmin." : "";
   return `<h1>Settings</h1>
     <h2>intervals.icu</h2><div class="card">
-      <div class="field"><label for="f-icukey">API key<small>intervals.icu → Settings → Developer Settings. Stays on this phone.</small></label><input id="f-icukey" data-icu="key" type="password" autocomplete="off" value="${esc(icu.key)}" placeholder="Paste key"/></div>
+      <div class="field"><label for="f-icukey">API key<small>intervals.icu → Settings → Developer Settings. Stays on this phone. Workouts you record tick off the plan on their own.</small></label><input id="f-icukey" data-icu="key" type="password" autocomplete="off" value="${esc(icu.key)}" placeholder="Paste key"/></div>
       <div class="field"><label>Your numbers<small>FTP, threshold heart rates, CSS, weight, recent running and your best recent run</small></label><button class="btn primary" data-icu-import ${icu.key ? "" : "disabled"}>Import</button></div>
       <div class="field"><label for="f-icupush">Send workouts<small>The next 2 weeks go to your intervals.icu calendar and update when you move or skip one.${garmin}</small></label><input id="f-icupush" data-icu="push" type="checkbox" class="switch" ${icu.push ? "checked" : ""}/></div>
       ${[icuStatus || last, syncStatus].filter(Boolean).map((t) => `<p class="foot" style="padding:0 14px 12px">${esc(t)}</p>`).join("")}
@@ -432,7 +471,7 @@ document.addEventListener("click", (e) => {
       settings = { ...settings, ...patch }; save("tri.settings", settings);
       icu.garmin = garmin; icu.lastImport = todayISO(); saveIcu();
       icuStatus = changed.length ? `Updated: ${changed.join(" · ")}.` : "Already up to date.";
-      await rebuild(); render();
+      await rebuild(); render(); pickUp(true);
     }).catch((err) => { icuStatus = err.message; render(); });
     return;
   }
@@ -510,11 +549,15 @@ document.addEventListener("change", async (e) => {
 
 // ---------- start ----------
 (async () => {
-  try { await rebuild(); render(); }
+  try { await rebuild(); render(); pickUp(true); }
   catch (err) { $("#view").innerHTML = `<div class="loading">Couldn't build the plan (${esc(err.message)}).</div>`; }
   // Midnight rollover while the app stays open
   let day = todayISO();
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && todayISO() !== day) { day = todayISO(); selDate = null; selId = null; render(); queueSync(); } });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    if (todayISO() !== day) { day = todayISO(); selDate = null; selId = null; render(); queueSync(); }
+    pickUp();
+  });
 })();
 
 if ("serviceWorker" in navigator) {

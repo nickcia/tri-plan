@@ -109,3 +109,18 @@ export async function syncWorkouts(key, wanted, state) {
   }
   return { state: { ...state, sent }, created: 0, removed: doomed.length };
 }
+
+// ---------- finished workouts ----------
+// What you actually did (Garmin → intervals.icu), so the plan can tick sessions off on its own.
+const SPORT = {
+  Swim: "swim", OpenWaterSwim: "swim",
+  Ride: "bike", VirtualRide: "bike", GravelRide: "bike", MountainBikeRide: "bike", EBikeRide: "bike", TrackRide: "bike",
+  Run: "run", VirtualRun: "run", TrailRun: "run", TrackRun: "run",
+  WeightTraining: "strength", Workout: "strength",
+};
+export async function recentActivities(key, days = 7) {
+  const acts = await api(key, `/activities?oldest=${daysAgo(days)}&newest=${daysAgo(0)}`);
+  return (acts ?? [])
+    .filter((a) => SPORT[a.type] && a.start_date_local)
+    .map((a) => ({ id: String(a.id), sport: SPORT[a.type], date: a.start_date_local.slice(0, 10), sec: a.moving_time || a.elapsed_time || 0, km: (a.distance || 0) / 1000 }));
+}
